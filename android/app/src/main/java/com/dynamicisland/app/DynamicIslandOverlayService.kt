@@ -31,8 +31,10 @@ import android.telecom.TelecomManager
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -76,6 +78,10 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
     private val eqBars = mutableListOf<View>()
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchSlopPx = 0f
+    private var isGestureDragging = false
     private var sizeAnimator: ValueAnimator? = null
     private var notifAutoCollapseRunnable: Runnable? = null
 
@@ -110,6 +116,7 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         prefs = IslandPrefs(this)
+        touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat().coerceAtLeast(dp(8).toFloat())
         startAsForeground()
 
         if (!Settings.canDrawOverlays(this)) {
@@ -319,14 +326,18 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
             clipToPadding = false
             clipChildren = false
             layoutDirection = View.LAYOUT_DIRECTION_RTL
+            isClickable = true
+            isFocusable = false
+            isHapticFeedbackEnabled = true
         }
 
         val params = WindowManager.LayoutParams(
             dp(prefs.capsuleWidthDp),
-            dp(prefs.capsuleHeightDp),
+            dp(maxOf(prefs.capsuleHeightDp, 40)),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
@@ -339,17 +350,47 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
 
         container.setOnTouchListener { view, event ->
             when (event.actionMasked) {
+                MotionEvent.ACTION_OUTSIDE -> {
+                    if (isExpanded && !replyInputOpen) {
+                        isExpanded = false
+                        setTopWindowFocusable(false)
+                        renderTopIsland(animateSize = true)
+                    }
+                    false
+                }
+
                 MotionEvent.ACTION_DOWN -> {
                     longPressTriggered = false
-                    view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(110).start()
+                    isGestureDragging = false
+                    touchDownX = event.rawX
+                    touchDownY = event.rawY
+                    if (prefs.handGripMode == IslandPrefs.GRIP_AUTO) {
+                        val half = resources.displayMetrics.widthPixels / 2f
+                        prefs.lastDetectedSide =
+                            if (event.rawX >= half) IslandPrefs.GRIP_RIGHT else IslandPrefs.GRIP_LEFT
+                    }
+                    view.animate().scaleX(0.94f).scaleY(0.94f).setDuration(95L).start()
                     if (getActiveActivities().size > 1) {
                         val r = Runnable {
                             longPressTriggered = true
+                            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                             cyclePrimaryActivity()
-                            view.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+                            view.animate().scaleX(1f).scaleY(1f)
+                                .setInterpolator(OvershootInterpolator(1.5f))
+                                .setDuration(200L).start()
                         }
                         longPressRunnable = r
-                        handler.postDelayed(r, 480L)
+                        handler.postDelayed(r, 420L)
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - touchDownX
+                    val dy = event.rawY - touchDownY
+                    if (!isGestureDragging && (kotlin.math.abs(dx) > touchSlopPx || kotlin.math.abs(dy) > touchSlopPx)) {
+                        isGestureDragging = true
+                        longPressRunnable?.let { handler.removeCallbacks(it) }
                     }
                     true
                 }
@@ -357,18 +398,42 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
                 MotionEvent.ACTION_UP -> {
                     longPressRunnable?.let { handler.removeCallbacks(it) }
                     view.animate().scaleX(1f).scaleY(1f)
-                        .setInterpolator(OvershootInterpolator(1.4f))
-                        .setDuration(220)
+                        .setInterpolator(OvershootInterpolator(1.45f))
+                        .setDuration(210L)
                         .start()
-                    if (!longPressTriggered) {
-                        toggleExpanded()
+
+                    val dx = event.rawX - touchDownX
+                    val dy = event.rawY - touchDownY
+                    val swipeThresholdY = dp(24).toFloat()
+                    val swipeThresholdX = dp(34).toFloat()
+
+                    when {
+                        longPressTriggered -> {
+                            // Already cycled on long-press
+                        }
+                        kotlin.math.abs(dy) > swipeThresholdY && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            if (dy > 0 && !isExpanded) {
+                                toggleExpanded()
+                            } else if (dy < 0 && isExpanded) {
+                                toggleExpanded()
+                            }
+                        }
+                        kotlin.math.abs(dx) > swipeThresholdX && getActiveActivities().size > 1 -> {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            cyclePrimaryActivity()
+                        }
+                        else -> {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            toggleExpanded()
+                        }
                     }
                     true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
                     longPressRunnable?.let { handler.removeCallbacks(it) }
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
                     false
                 }
 
@@ -425,11 +490,13 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         val params = topParams ?: return
         params.flags = if (focusable) {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         } else {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         }
@@ -507,10 +574,10 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
                 ActivityType.CALL -> 136
                 ActivityType.TIMER -> 124
                 ActivityType.NOTIFICATION -> if (replyInputOpen) 186 else 140
-                null -> 78
+                null -> 122
             }
         } else {
-            if (primary != null) maxOf(prefs.capsuleHeightDp, 38) else prefs.capsuleHeightDp
+            if (primary != null) maxOf(prefs.capsuleHeightDp, 40) else maxOf(prefs.capsuleHeightDp, 38)
         }
 
         val targetRadius = if (isExpanded) dp(28).toFloat() else dp(targetHeightDp).toFloat() / 2f
@@ -709,10 +776,42 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         if (primary == null) {
             val emptyBox = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
+                gravity = Gravity.CENTER_VERTICAL
             }
-            emptyBox.addView(makeText("الجزيرة التفاعلية جاهزة", 13f, Color.WHITE, bold = true))
-            emptyBox.addView(makeText("تعمل الآن فوق جميع التطبيقات", 11f, Color.parseColor("#94A3B8")))
+            emptyBox.addView(makeText("الجزيرة التفاعلية جاهزة", 13.5f, Color.WHITE, bold = true).apply {
+                gravity = Gravity.CENTER
+            })
+            emptyBox.addView(makeText("تستجيب للمس والسحب والضغط المطوّل", 11f, Color.parseColor("#94A3B8")).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, dp(12))
+            })
+            val quickRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            quickRow.addView(
+                makePillButton("مؤقت 60 ث", Color.parseColor("#2A38BDF8"), Color.parseColor("#7DD3FC")) {
+                    onTimerStarted("مؤقت سريع", 60)
+                },
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
+            )
+            quickRow.addView(
+                makePillButton("الإعدادات", Color.parseColor("#22FFFFFF"), Color.WHITE) {
+                    isExpanded = false
+                    renderTopIsland(animateSize = true)
+                    val open = Intent(this@DynamicIslandOverlayService, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    }
+                    startActivity(open)
+                },
+                LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(6) }
+            )
+            quickRow.addView(
+                makePillButton("طيّ", Color.parseColor("#1DFFFFFF"), Color.parseColor("#CBD5E1")) {
+                    toggleExpanded()
+                },
+                LinearLayout.LayoutParams(dp(58), dp(38))
+            )
+            emptyBox.addView(quickRow)
             root.addView(emptyBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             return root
         }
@@ -1399,12 +1498,25 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(22).toFloat()
                 setColor(bgColor)
             }
-            setOnClickListener { onClick() }
+            setOnTouchListener { v, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80L).start()
+                } else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                }
+                false
+            }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onClick()
+            }
         }
     }
 
@@ -1418,7 +1530,19 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
             }
             isClickable = true
             isFocusable = true
-            setOnClickListener { onClick() }
+            setOnTouchListener { v, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(80L).start()
+                } else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(160L)
+                        .setInterpolator(OvershootInterpolator(1.5f)).start()
+                }
+                false
+            }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onClick()
+            }
         }
         val icon = ImageView(this).apply {
             setImageResource(iconRes)
