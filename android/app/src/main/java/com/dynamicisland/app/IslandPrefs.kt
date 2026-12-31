@@ -20,6 +20,10 @@ class IslandPrefs(context: Context) {
         get() = prefs.getInt(KEY_HEIGHT_DP, 34).coerceIn(28, 46)
         set(value) = prefs.edit().putInt(KEY_HEIGHT_DP, value.coerceIn(28, 46)).apply()
 
+    var capsuleOffsetYDp: Int
+        get() = prefs.getInt(KEY_OFFSET_Y_DP, 6).coerceIn(0, 44)
+        set(value) = prefs.edit().putInt(KEY_OFFSET_Y_DP, value.coerceIn(0, 44)).apply()
+
     var capsulePosition: String
         get() = prefs.getString(KEY_POSITION, POS_CENTER) ?: POS_CENTER
         set(value) = prefs.edit().putString(KEY_POSITION, value).apply()
@@ -48,6 +52,7 @@ class IslandPrefs(context: Context) {
         prefs.edit()
             .putInt(KEY_WIDTH_DP, 136)
             .putInt(KEY_HEIGHT_DP, 34)
+            .putInt(KEY_OFFSET_Y_DP, 6)
             .putString(KEY_POSITION, POS_CENTER)
             .putBoolean(KEY_SECONDARY_CALL, true)
             .putString(KEY_HAND_GRIP, GRIP_RIGHT)
@@ -60,6 +65,7 @@ class IslandPrefs(context: Context) {
         private const val KEY_ENABLED = "overlay_enabled"
         private const val KEY_WIDTH_DP = "capsule_width_dp"
         private const val KEY_HEIGHT_DP = "capsule_height_dp"
+        private const val KEY_OFFSET_Y_DP = "capsule_offset_y_dp"
         private const val KEY_POSITION = "capsule_position"
         private const val KEY_SECONDARY_CALL = "secondary_call_enabled"
         private const val KEY_HAND_GRIP = "hand_grip_mode"

@@ -77,6 +77,7 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
     private var longPressRunnable: Runnable? = null
     private var longPressTriggered = false
     private var sizeAnimator: ValueAnimator? = null
+    private var notifAutoCollapseRunnable: Runnable? = null
 
     // Periodic 1-second ticker for call duration & countdown timer
     private val secondTicker = object : Runnable {
@@ -220,6 +221,19 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         promoteActivity(ActivityType.NOTIFICATION)
         isExpanded = true
         renderTopIsland(animateSize = true)
+        scheduleNotificationAutoCollapse()
+    }
+
+    private fun scheduleNotificationAutoCollapse() {
+        notifAutoCollapseRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!replyInputOpen && isExpanded && getActiveActivities().firstOrNull() == ActivityType.NOTIFICATION) {
+                isExpanded = false
+                renderTopIsland(animateSize = true)
+            }
+        }
+        notifAutoCollapseRunnable = r
+        handler.postDelayed(r, 5500L)
     }
 
     override fun onNotificationRemoved(key: String) {
@@ -313,12 +327,14 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = resolveTopGravity(expanded = false)
-            y = dp(10)
+            y = dp(prefs.capsuleOffsetYDp)
             x = if (prefs.capsulePosition == IslandPrefs.POS_CENTER) 0 else dp(14)
+            applyCutoutAndInsetBypass(this)
         }
 
         container.setOnTouchListener { view, event ->
@@ -383,11 +399,24 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         val params = topParams ?: return
         params.gravity = resolveTopGravity(isExpanded)
         params.x = if (!isExpanded && prefs.capsulePosition != IslandPrefs.POS_CENTER) dp(14) else 0
-        params.y = dp(10)
+        params.y = dp(prefs.capsuleOffsetYDp)
+        applyCutoutAndInsetBypass(params)
         try {
             windowManager.updateViewLayout(container, params)
         } catch (_: Exception) {
             // View detached
+        }
+    }
+
+    private fun applyCutoutAndInsetBypass(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            params.fitInsetsTypes = 0
+            params.fitInsetsSides = 0
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }
 
@@ -396,12 +425,15 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
         val params = topParams ?: return
         params.flags = if (focusable) {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         } else {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         }
+        applyCutoutAndInsetBypass(params)
         try {
             windowManager.updateViewLayout(container, params)
         } catch (_: Exception) {
@@ -499,6 +531,8 @@ class DynamicIslandOverlayService : Service(), IslandEventBus.Listener {
 
         params.gravity = resolveTopGravity(isExpanded)
         params.x = if (!isExpanded && prefs.capsulePosition != IslandPrefs.POS_CENTER) dp(14) else 0
+        params.y = dp(prefs.capsuleOffsetYDp)
+        applyCutoutAndInsetBypass(params)
 
         if (animateSize) {
             animateWindowSize(container, params, dp(targetWidthDp), dp(targetHeightDp))

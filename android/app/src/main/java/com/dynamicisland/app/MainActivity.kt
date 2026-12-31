@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -31,8 +32,10 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: IslandPrefs
     private lateinit var overlayStatusText: TextView
+    private lateinit var postNotifStatusText: TextView
     private lateinit var notifStatusText: TextView
     private lateinit var phoneStatusText: TextView
+    private lateinit var permSummaryText: TextView
     private lateinit var masterSwitch: SwitchCompat
 
     private val permissionLauncher = registerForActivityResult(
@@ -50,6 +53,13 @@ class MainActivity : AppCompatActivity() {
         setContentView(buildContentView())
         refreshPermissionBadges()
 
+        // Auto-request Android 13+ notification posting permission if not yet granted
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        }
+
         // Auto-start overlay service when already permitted & enabled
         if (prefs.overlayEnabled && Settings.canDrawOverlays(this)) {
             DynamicIslandOverlayService.start(this)
@@ -59,6 +69,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionBadges()
+        if (isNotificationServiceEnabled() && !IslandEventBus.isNotificationListenerConnected) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, IslandNotificationService::class.java)
+                )
+            } catch (_: Exception) {
+            }
+        }
         masterSwitch.isChecked = prefs.overlayEnabled && Settings.canDrawOverlays(this)
         if (prefs.overlayEnabled && Settings.canDrawOverlays(this) && !IslandEventBus.isOverlayRunning) {
             DynamicIslandOverlayService.start(this)
@@ -138,28 +156,54 @@ class MainActivity : AppCompatActivity() {
 
         // Permissions Card
         val permCard = makeCard()
-        permCard.addView(makeSectionTitle("الأذونات المطلوبة"))
+        permCard.addView(makeSectionTitle("الأذونات المطلوبة لإظهار الجزيرة والإشعارات"))
+
+        permSummaryText = makeText("جاري فحص الأذونات...", 11.5f, Color.parseColor("#94A3B8")).apply {
+            setPadding(0, 0, 0, dp(10))
+        }
+        permCard.addView(permSummaryText)
+
+        permCard.addView(
+            makeActionButton("تفعيل جميع الأذونات بالترتيب", "#10B981", "#050507") {
+                grantNextMissingPermission()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply { bottomMargin = dp(10) }
+        )
 
         overlayStatusText = makeStatusRow(
             permCard,
             "الظهور فوق التطبيقات الأخرى",
-            "لعرض الكبسولة والجزيرة الجانبية للمكالمات",
+            "لإظهار الكبسولة العليا في شريط الحالة فوق الكاميرا",
             "تفعيل"
         ) { requestOverlayPermission() }
 
+        postNotifStatusText = makeStatusRow(
+            permCard,
+            "إظهار الإشعارات (أندرويد 13+)",
+            "لتشغيل الخدمة في الخلفية دون إيقافها",
+            "سماح"
+        ) { requestPostNotificationsPermission() }
+
         notifStatusText = makeStatusRow(
             permCard,
-            "قراءة الإشعارات والوسائط",
-            "لإظهار رسائل واتساب والتحكم في الموسيقى",
+            "الوصول لقراءة الإشعارات والوسائط",
+            "لإظهار رسائل واتساب والموسيقى في الجزيرة العليا",
             "فتح"
         ) { openNotificationListenerSettings() }
 
         phoneStatusText = makeStatusRow(
             permCard,
-            "المكالمات والإشعارات",
-            "للتعرف على المكالمات الواردة والرد عليها",
+            "المكالمات الواردة",
+            "للتعرف على المكالمات والرد عليها من الحافة",
             "سماح"
-        ) { requestRuntimePermissions() }
+        ) { requestPhonePermissions() }
+
+        permCard.addView(
+            makeActionButton("إعداد مقيد في أندرويد 13+؟ افتح معلومات التطبيق", "#14FFFFFF", "#CBD5E1") {
+                openAppDetailsSettings()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply { topMargin = dp(8) }
+        )
 
         root.addView(permCard, cardLayoutParams())
 
@@ -234,6 +278,12 @@ class MainActivity : AppCompatActivity() {
         sizeCard.addView(
             makeSliderBlock("ارتفاع الكبسولة", prefs.capsuleHeightDp, 28, 46, "dp") { valDp ->
                 prefs.capsuleHeightDp = valDp
+                IslandEventBus.notifySettingsChanged()
+            }
+        )
+        sizeCard.addView(
+            makeSliderBlock("المسافة من أعلى الشاشة (محاذاة الكاميرا)", prefs.capsuleOffsetYDp, 0, 44, "dp") { valDp ->
+                prefs.capsuleOffsetYDp = valDp
                 IslandEventBus.notifySettingsChanged()
             }
         )
@@ -358,7 +408,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestRuntimePermissions() {
+    private fun openAppDetailsSettings() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            toast("من قائمة الخيارات (⋮) اختر السماح بالإعدادات المقيدة")
+        } catch (_: Exception) {
+            toast("افتح معلومات التطبيق من الإعدادات")
+        }
+    }
+
+    private fun hasPostNotificationsPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun requestPostNotificationsPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (hasPostNotificationsPermission()) {
+                toast("إذن إظهار الإشعارات مفعّل")
+            } else {
+                permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            }
+        } else {
+            toast("لا يتطلب إصدار أندرويد الحالي هذا الإذن")
+        }
+    }
+
+    private fun requestPhonePermissions() {
         val needed = mutableListOf<String>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.READ_PHONE_STATE)
@@ -368,15 +452,24 @@ class MainActivity : AppCompatActivity() {
         ) {
             needed.add(Manifest.permission.ANSWER_PHONE_CALLS)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
         if (needed.isEmpty()) {
-            toast("جميع أذونات المكالمات مفعّلة")
+            toast("أذونات المكالمات مفعّلة")
         } else {
             permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun grantNextMissingPermission() {
+        when {
+            !Settings.canDrawOverlays(this) -> requestOverlayPermission()
+            !hasPostNotificationsPermission() -> requestPostNotificationsPermission()
+            !isNotificationServiceEnabled() -> openNotificationListenerSettings()
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED ->
+                requestPhonePermissions()
+            else -> {
+                ensureOverlayReady()
+                toast("جميع الأذونات مفعّلة والجزيرة تعمل الآن في أعلى الشاشة")
+            }
         }
     }
 
@@ -392,6 +485,10 @@ class MainActivity : AppCompatActivity() {
         overlayStatusText.text = if (hasOverlay) "مفعّل" else "مطلوب"
         overlayStatusText.setTextColor(Color.parseColor(if (hasOverlay) "#34D399" else "#FBBF24"))
 
+        val hasPostNotif = hasPostNotificationsPermission()
+        postNotifStatusText.text = if (hasPostNotif) "مفعّل" else "مطلوب"
+        postNotifStatusText.setTextColor(Color.parseColor(if (hasPostNotif) "#34D399" else "#FBBF24"))
+
         val hasNotif = isNotificationServiceEnabled()
         notifStatusText.text = if (hasNotif) "مفعّل" else "مطلوب"
         notifStatusText.setTextColor(Color.parseColor(if (hasNotif) "#34D399" else "#FBBF24"))
@@ -399,6 +496,14 @@ class MainActivity : AppCompatActivity() {
         val hasPhone = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
         phoneStatusText.text = if (hasPhone) "مفعّل" else "مطلوب"
         phoneStatusText.setTextColor(Color.parseColor(if (hasPhone) "#34D399" else "#FBBF24"))
+
+        val count = listOf(hasOverlay, hasPostNotif, hasNotif, hasPhone).count { it }
+        permSummaryText.text = if (count == 4) {
+            "مكتمل (4 من 4) — الجزيرة جاهزة لإظهار الإشعارات والمكالمات"
+        } else {
+            "مفعّل $count من 4 أذونات مطلوبة"
+        }
+        permSummaryText.setTextColor(Color.parseColor(if (count == 4) "#34D399" else "#94A3B8"))
     }
 
     // =========================================================================

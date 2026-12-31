@@ -146,10 +146,39 @@ class IslandNotificationService : NotificationListenerService() {
         if (sbn.packageName == packageName) return
 
         val notification = sbn.notification ?: return
+        // Ignore bundled group summary headers (e.g. "3 new messages") so real messages stay visible
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        var text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+
+        // Extract latest MessagingStyle message if present (WhatsApp, Telegram, Messages)
+        @Suppress("DEPRECATION")
+        val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!rawMessages.isNullOrEmpty()) {
+            val lastBundle = rawMessages.lastOrNull() as? android.os.Bundle
+            if (lastBundle != null) {
+                val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (msgText.isNotBlank()) text = msgText
+                val senderPerson = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    @Suppress("DEPRECATION")
+                    lastBundle.getParcelable<android.app.Person>("sender_person")?.name?.toString()?.trim()
+                } else null
+                val senderLegacy = lastBundle.getCharSequence("sender")?.toString()?.trim()
+                val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+                val resolvedSender = when {
+                    !senderPerson.isNullOrBlank() && !convTitle.isNullOrBlank() && senderPerson != convTitle ->
+                        "$senderPerson · $convTitle"
+                    !senderPerson.isNullOrBlank() -> senderPerson
+                    !senderLegacy.isNullOrBlank() -> senderLegacy
+                    !convTitle.isNullOrBlank() -> convTitle
+                    else -> title
+                }
+                if (resolvedSender.isNotBlank()) title = resolvedSender
+            }
+        }
 
         // 1. Detect real incoming calls (Phone, WhatsApp, Telegram, Messenger)
         val isCallCategory = notification.category == Notification.CATEGORY_CALL
