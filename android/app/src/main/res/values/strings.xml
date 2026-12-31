@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">الجزيرة التفاعلية</string>
+    <string name="notification_listener_label">خدمة الجزيرة التفاعلية للإشعارات</string>
+    <string name="fg_channel_name">الجزيرة التفاعلية</string>
+    <string name="fg_channel_desc">إبقاء الجزيرة التفاعلية تعمل بسلاسة فوق التطبيقات</string>
+    <string name="fg_notification_title">الجزيرة التفاعلية نشطة</string>
+    <string name="fg_notification_text">تعمل الآن فوق التطبيقات مع دعم مسكة اليد للمكالمات</string>
+</resources>
