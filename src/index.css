@@ -1,0 +1,228 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Cairo", system-ui, sans-serif;
+  --font-sans: "Tajawal", "Cairo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #07090D;
+    color: #F1F5F9;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* iOS & HarmonyOS Spring Curves */
+.spring-island {
+  transition-property: transform, opacity, border-radius, width, height, background-color, box-shadow;
+  transition-duration: 520ms;
+  transition-timing-function: cubic-bezier(0.32, 1.32, 0.48, 1);
+}
+
+.spring-soft {
+  transition-property: transform, opacity, left, right, background-color, border-color;
+  transition-duration: 480ms;
+  transition-timing-function: cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+.spring-snap {
+  transition-property: transform, opacity, color, background-color, border-color;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Audio Equalizer Bars */
+@keyframes waveBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.eq-bar {
+  transform-origin: bottom;
+  animation: waveBar 920ms ease-in-out infinite;
+}
+
+.eq-bar-paused {
+  transform: scaleY(0.26);
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Ambient edge glow pulse (subtle optical aura around island rim) */
+@keyframes rimAura {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.island-rim-glow {
+  animation: rimAura 2.8s ease-in-out infinite;
+}
+
+/* Incoming ring wave around caller avatar */
+@keyframes softRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+.call-ring-wave {
+  animation: softRing 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Sleek Merge Flight Animation from lower thumb zone to top Dynamic Island */
+@keyframes islandPopIn {
+  0% {
+    transform: translateY(18px) scale(0.86);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-island-pop {
+  animation: islandPopIn 460ms cubic-bezier(0.32, 1.38, 0.52, 1) forwards;
+}
+
+@keyframes slideInFromRightEdge {
+  0% {
+    transform: translate3d(100%, 0, 0) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes slideInFromLeftEdge {
+  0% {
+    transform: translate3d(-100%, 0, 0) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-edge-in-right {
+  animation: slideInFromRightEdge 460ms cubic-bezier(0.28, 1.28, 0.42, 1) forwards;
+}
+
+.animate-edge-in-left {
+  animation: slideInFromLeftEdge 460ms cubic-bezier(0.28, 1.28, 0.42, 1) forwards;
+}
+
+@keyframes contentFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-content-in {
+  animation: contentFadeUp 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Subtle press scale for tactile touch feel */
+@keyframes longPressProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-hold-bar {
+  transform-origin: right;
+  animation: longPressProgress 480ms linear forwards;
+}
+
+/* Dark Mode Range Input */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #F8FAFC;
+  border: 2px solid #0B0F17;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #F8FAFC;
+  border: 2px solid #0B0F17;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .spring-island,
+  .spring-soft,
+  .eq-bar,
+  .island-rim-glow,
+  .call-ring-wave,
+  .animate-island-pop,
+  .animate-edge-in-right,
+  .animate-edge-in-left,
+  .animate-content-in {
+    animation: none !important;
+    transition-duration: 120ms !important;
+  }
+}
+
+/* Hide scrollbars cleanly inside simulator */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

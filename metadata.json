@@ -1,0 +1,6 @@
+{
+  "name": "الجزيرة التفاعلية — محاكي أندرويد",
+  "description": "تطبيق ويب تفاعلي يحاكي الجزيرة التفاعلية (Dynamic Island) لهواتف أندرويد مع الجزيرة الثانوية التكيفية حسب مسكة اليد بأسلوب HarmonyOS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
